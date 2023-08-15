@@ -1,8 +1,8 @@
 ---
-description: Allows metadata to be queried on CCIP enabled names
+description: Allows metadata to be queried on ERC-3668 enabled names
 ---
 
-# ENSIP-XX: CCIP-read metadata
+# ENSIP-16: Offchain metadata
 
 | **Author**    | Jeff Lau \<jeff@ens.domains> |
 | ------------- | ---------------------------- |
@@ -11,11 +11,11 @@ description: Allows metadata to be queried on CCIP enabled names
 
 ### Abstract
 
-This ENSIP allows metadata to be queried directly on the resolver for CCIP-read enabled names. CCIP-read will power many of the domains in the future, however since the retrieval mechanism uses wildcard + offchain resolver, there is no standardised way to retrieve important metadata information such as the owner (who can change the records), or which L2/offchain database the records are stored on.
+This ENSIP allows metadata to be queried directly on the resolver for ERC-3668(CCIP Read: Secure offchain data retrieval) enabled names. ERC-3668 will power many of the domains in the future, however since the retrieval mechanism uses wildcard + offchain resolver, there is no standardised way to retrieve important metadata information such as the owner (who can change the records), or which L2/offchain database the records are stored on.
 
 ### Motivation
 
-With CCIP-read subdomains already starting to get used by larger partners in the ENS ecosystem, it is important that there is a way of frontend interfaces to get important metadata to allow a smooth user interface. For instance the owner of a CCIP enabled name would need to be known, for a UI to show whether or not the currently connected account has the rights to edit the records. If the owner was not known, the only way to know would be to make the edit and wait for failure.
+With ERC-3668 subdomains already starting to get used by larger partners in the ENS ecosystem, it is important that there is a way of frontend interfaces to get important metadata to allow a smooth user interface. For instance the owner of a ERC-3668 enabled name would need to be known, for a UI to show whether or not the currently connected account has the rights to edit the records. If the owner was not known, the only way to know would be to make the edit and wait for failure.
 
 This ENSIP addresses this by adding a way of important metadata to be gathered on the offchain resolver, which would likely revert and be also resolved offchain, however there is an option for it to be also left onchain if there value was static and wouldn't need to be changed often.
 
@@ -30,10 +30,38 @@ The metadata should include 2 different types of info
 ```solidity
 
 interface OffChainResolver {
-    owner(bytes32 node) returns (bytes32); // first 20 bytes are assumed to be the address if it's an evm chain, but gives space for longer address on non-evm chains.
+    /** @dev Returns the owner of the resolver on L2
+     * @param node
+     * @return owner in bytes32 instead of address to cater for non EVM based owner information
+     */
+    owner(bytes32 node) returns (bytes32 owner);
 
     isApprovedForAll(address account, address operator) returns (boolean);
-    graphqlUrl() returns (string);
+    /** @dev Returns the owner of the resolver on L2
+     * @return name can be l2 chain name or url if offchain
+     * @return coinType according to https://github.com/ensdomains/address-encoder
+     * @return graphqlUrl url of graphql endpoint that provides additional information about the offchain name and its subdomains
+     * @return storageType 0 = EVM, 1 = Non blockchain, 2 = Starknet
+     * @storageLocation = l2 contract address
+     * @return context = an arbitrary bytes string to define the namespace to which a record belongs such as the name owner.
+     */
+    function metadata(bytes calldata name)
+        external
+        view
+        returns (string memory, uint256, string memory, uint8, bytes memory, bytes memory)
+    {
+        return (name, coinType, graphqlUrl, storageType, storageLocation, context);
+    }
+
+    // Optional. If context is dynamic, the event won't be emitted.
+    event MetadataChanged(
+        string name,
+        uint256 coinType,
+        string graphqlUrl,
+        uint8 storageType,
+        bytes storageLocation,
+        bytes context
+    );
 }
 ```
 
@@ -50,30 +78,50 @@ const dataLocation = await.resolver.graphqlUrl()
 
 ##### GgraphQL schema
 
+##### L1
+
 ```graphql
-type Domain{
+type Offchain @entity {
+  "l1 resolver address"
   id: ID!
+  "Name of the Chain"
+  name: String
+  "coin type"
+  coinType: BigInt
+  "url of the graphql endpoint"
+  graphqlUrl: String
+  "0 for evm, 1 for non blockchain, 2 for starknet"
+  storageType: Int
+  "context, resolver address if evm Chain"
+  context: Bytes
+  "optional field if the name has expirty date offchain"
+  expiryDate: BigInt
+}
+
+type Resolver @entity {
+  offchain: Offchain
+}
+```
+
+##### L2
+
+```graphql
+type Domain {
+  id: ID! # concatenation of context and namehash delimited by `-`
   name: String
   labelName: String
   labelhash: Bytes
   parent: Domain
   subdomains: [Domain]
-  offchain: Offchain
-  resolver: (Resolver | OwnedResolver)
+  resolver: Resolver!
+  expiryDate: BigInt
 }
-
-type Offchain(owner:){
-  chainId: ID!        # Id of the Chain (either ChainID or SLIP44 if non evm chain)
-  name: String        # Name of the Chain
-  isEVM: Boolean      # True/False
-}
-
-type OwnedResolver implements Resolver @entity {
-  ownedNode: String   # Hash of node and msg.sender
-  owner: Account      # msg.sender
-}
-
 ```
+
+### Dynamic Metadata
+
+Metadata serves a crucial role in providing valuable insights about a node owner and their specific resolver. In certain scenarios, resolvers may choose to adopt diverse approaches to resolve data based on the node. An example of this would be handling subdomains of a particular node differently. For instance, we could resolve "optimism.foo.eth" using a contract on optimism and "gnosis.foo.eth" using a contract on gnosis.
+By passing the name through metadata, we empower the resolution process, enabling CcipResolver flows to become remarkably flexible and scalable. This level of adaptability ensures that our system can accommodate a wide array of use cases, making it more user-friendly and accommodating for a diverse range of scenarios.
 
 #### Backwards Compatibility
 
